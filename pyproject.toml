@@ -1,0 +1,31 @@
+[project]
+name = "bloomin8-esp32-photoframe-server-bridge"
+version = "0.1.0"
+description = "Home Assistant custom component bridging esp32-photoframe-server to a Bloomin8 28.5\" (EL285TW2) e-ink frame."
+requires-python = ">=3.11"
+dependencies = [
+    "aiohttp>=3.9",
+    "numpy>=1.26",
+    "pillow>=10.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=5.0",
+    "requests>=2.31",
+    "ruff>=0.6",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "W"]

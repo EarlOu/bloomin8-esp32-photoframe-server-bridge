@@ -1,0 +1,3 @@
+push_now:
+  name: Push now
+  description: Immediately fetch a dithered image from esp32-photoframe-server and push it to the Bloomin8 frame.
