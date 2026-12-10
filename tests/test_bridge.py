@@ -21,6 +21,8 @@ from custom_components.bloomin8_esp32_photoframe_server_bridge import (
 )
 from custom_components.bloomin8_esp32_photoframe_server_bridge.button import (
     Bloomin8NextImageButton,
+)
+from custom_components.bloomin8_esp32_photoframe_server_bridge.button import (
     async_setup_platform as async_setup_button_platform,
 )
 from custom_components.bloomin8_esp32_photoframe_server_bridge.sensor import (
