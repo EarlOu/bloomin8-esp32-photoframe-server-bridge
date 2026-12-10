@@ -21,6 +21,7 @@ def _install_ha_stubs() -> None:
     ha = types.ModuleType("homeassistant")
     components = types.ModuleType("homeassistant.components")
     http_mod = types.ModuleType("homeassistant.components.http")
+    button_mod = types.ModuleType("homeassistant.components.button")
     sensor_mod = types.ModuleType("homeassistant.components.sensor")
     const_mod = types.ModuleType("homeassistant.const")
     core_mod = types.ModuleType("homeassistant.core")
@@ -39,6 +40,13 @@ def _install_ha_stubs() -> None:
         requires_auth: bool = True
 
     http_mod.HomeAssistantView = HomeAssistantView
+
+    class ButtonEntity:
+        _attr_name = None
+        _attr_unique_id = None
+        _attr_icon = None
+
+    button_mod.ButtonEntity = ButtonEntity
 
     class SensorDeviceClass:
         BATTERY = "battery"
@@ -101,6 +109,7 @@ def _install_ha_stubs() -> None:
         ("homeassistant", ha),
         ("homeassistant.components", components),
         ("homeassistant.components.http", http_mod),
+        ("homeassistant.components.button", button_mod),
         ("homeassistant.components.sensor", sensor_mod),
         ("homeassistant.const", const_mod),
         ("homeassistant.core", core_mod),

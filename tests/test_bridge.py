@@ -19,6 +19,10 @@ from custom_components.bloomin8_esp32_photoframe_server_bridge import (
     Bloomin8SignalView,
     async_setup,
 )
+from custom_components.bloomin8_esp32_photoframe_server_bridge.button import (
+    Bloomin8NextImageButton,
+    async_setup_platform as async_setup_button_platform,
+)
 from custom_components.bloomin8_esp32_photoframe_server_bridge.sensor import (
     Bloomin8BatterySensor,
     Bloomin8StatusSensor,
@@ -351,3 +355,20 @@ async def test_fetch_and_push_sets_wake_failed_when_ble_wake_fails() -> None:
     assert ok is False
     assert coord.last_upload_status == "wake_failed"
     session.post.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_next_image_button_triggers_fetch_and_push() -> None:
+    hass = _make_hass()
+    coord = Bloomin8BridgeCoordinator(hass, _make_conf(bt_mac="AA:BB:CC:DD:EE:FF"))
+    coord.async_fetch_and_push = AsyncMock(return_value=True)
+    hass.data[DOMAIN] = coord
+
+    added = []
+    await async_setup_button_platform(hass, {}, added.extend)
+    assert len(added) == 1
+    btn = added[0]
+    assert isinstance(btn, Bloomin8NextImageButton)
+
+    await btn.async_press()
+    coord.async_fetch_and_push.assert_awaited_once_with(auto_wake=True)

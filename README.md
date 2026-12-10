@@ -58,7 +58,8 @@ uv run scripts/frame_tool.py \
 
 ## Entities & Services
 
-- `sensor.bloomin8_battery`: Battery percentage reported by the frame on each `/eink_pull`.
+- `button.bloomin8_next_image`: One-tap button to fetch the next image and push it to the frame (auto-wakes via BLE if `bt_mac` is configured).
+- `sensor.bloomin8_battery`: Battery percentage reported by the frame on each `/eink_pull` or BLE wake.
 - `sensor.bloomin8_bridge_status`: Last upload status (`idle`, `ok`, `server_error_*`, `frame_error_*`, `error: *`) with `last_pull`, `next_cron_time`, and `interval_minutes` attributes.
 - Service `bloomin8_esp32_photoframe_server_bridge.push_now`: Fetch a dithered image and push it to the frame (auto-wakes via BLE if `bt_mac` is configured).
 - Service `bloomin8_esp32_photoframe_server_bridge.wake`: Wake the frame via BLE and wait until its HTTP API is reachable.
