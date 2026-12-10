@@ -1,3 +1,7 @@
 push_now:
   name: Push now
-  description: Immediately fetch a dithered image from esp32-photoframe-server and push it to the Bloomin8 frame.
+  description: Fetch a dithered image from esp32-photoframe-server and push it to the Bloomin8 frame (auto-wakes via BLE if bt_mac is configured).
+
+wake:
+  name: Wake frame (BLE)
+  description: Wake the Bloomin8 frame via Bluetooth Low Energy and wait until its HTTP API is reachable.

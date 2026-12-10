@@ -74,6 +74,9 @@ class _FakeResponse:
     async def text(self) -> str:
         return self._body.decode("utf-8", errors="replace")
 
+    async def json(self, content_type=None):
+        return json.loads(self._body.decode("utf-8"))
+
     async def __aenter__(self):
         return self
 
@@ -257,7 +260,7 @@ async def test_async_setup_and_sensors() -> None:
     assert await async_setup(hass, conf) is True
     assert DOMAIN in hass.data
     assert hass.http.register_view.call_count == 2
-    hass.services.async_register.assert_called_once()
+    assert hass.services.async_register.call_count == 2
 
     coord: Bloomin8BridgeCoordinator = hass.data[DOMAIN]
     coord.battery = 88
@@ -281,3 +284,70 @@ async def test_async_setup_and_sensors() -> None:
     status._handle_update()
     assert batt._state_written is True
     assert status._state_written is True
+
+
+@pytest.mark.asyncio
+async def test_probe_device_info_updates_battery() -> None:
+    hass = _make_hass()
+    coord = Bloomin8BridgeCoordinator(hass, _make_conf())
+    session = MagicMock()
+    session.get = MagicMock(return_value=_FakeResponse(200, json.dumps({"battery": 77})))
+
+    assert await coord.async_probe_device_info(session) is True
+    assert coord.battery == 77
+
+
+@pytest.mark.asyncio
+async def test_ensure_awake_wakes_via_ble_and_polls() -> None:
+    hass = _make_hass()
+    coord = Bloomin8BridgeCoordinator(hass, _make_conf(bt_mac="AA:BB:CC:DD:EE:FF", wake_timeout=5))
+    coord.wake_poll_interval = 0.0
+
+    # First probe fails (sleeping), second probe succeeds after BLE wake
+    session = MagicMock()
+    session.get = MagicMock(
+        side_effect=[
+            TimeoutError("asleep"),
+            _FakeResponse(200, json.dumps({"battery": 95})),
+        ]
+    )
+
+    with patch(
+        "custom_components.bloomin8_esp32_photoframe_server_bridge.async_ble_wake",
+        new=AsyncMock(return_value=True),
+    ) as mock_wake:
+        assert await coord.async_ensure_awake(session) is True
+
+    mock_wake.assert_awaited_once_with(hass, "AA:BB:CC:DD:EE:FF")
+    assert coord.battery == 95
+
+
+@pytest.mark.asyncio
+async def test_fetch_and_push_sets_wake_failed_when_ble_wake_fails() -> None:
+    hass = _make_hass()
+    coord = Bloomin8BridgeCoordinator(hass, _make_conf(bt_mac="AA:BB:CC:DD:EE:FF"))
+
+    session = MagicMock()
+    session.get = MagicMock(
+        side_effect=[
+            _FakeResponse(200, _sample_png(4, 2)),
+            TimeoutError("asleep"),
+        ]
+    )
+    session.post = MagicMock()
+
+    with (
+        patch(
+            "custom_components.bloomin8_esp32_photoframe_server_bridge.async_get_clientsession",
+            return_value=session,
+        ),
+        patch(
+            "custom_components.bloomin8_esp32_photoframe_server_bridge.async_ble_wake",
+            new=AsyncMock(return_value=False),
+        ),
+    ):
+        ok = await coord.async_fetch_and_push(auto_wake=True)
+
+    assert ok is False
+    assert coord.last_upload_status == "wake_failed"
+    session.post.assert_not_called()

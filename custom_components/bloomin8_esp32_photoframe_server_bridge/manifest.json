@@ -5,6 +5,7 @@
   "documentation": "https://github.com/EarlOu/bloomin8-esp32-photoframe-server-bridge",
   "issue_tracker": "https://github.com/EarlOu/bloomin8-esp32-photoframe-server-bridge/issues",
   "dependencies": ["http"],
+  "after_dependencies": ["bluetooth"],
   "codeowners": ["@EarlOu"],
   "requirements": [],
   "iot_class": "local_push"

@@ -35,7 +35,13 @@ bloomin8_esp32_photoframe_server_bridge:
   height: 3060                # optional (default: 3060)
   orientation: "portrait"     # optional ("portrait" | "landscape", default: "portrait")
   push_before_response: false # optional (default: false)
+  bt_mac: "AA:BB:CC:DD:EE:FF" # optional: enables BLE auto-wake via HA Bluetooth
+  wake_timeout: 45            # optional: seconds to wait for Wi-Fi after BLE wake (default: 45)
 ```
+
+### BLE Auto-Wake Mode (optional)
+
+If Home Assistant has Bluetooth (built-in or ESPHome Bluetooth proxy) within range of the frame, set `bt_mac` (found in `/deviceInfo`). Calling `bloomin8_esp32_photoframe_server_bridge.push_now` will automatically wake the sleeping frame over BLE, wait for Wi-Fi, update `sensor.bloomin8_battery`, and push the dithered image. This also lets you disable Schedule Pull (`upstream_on: false`) so native Bloomin8 App schedules (such as the Weather Widget) can run alongside HA time-based automations.
 
 ### Configure Schedule Pull on the Bloomin8 frame
 
@@ -54,7 +60,8 @@ uv run scripts/frame_tool.py \
 
 - `sensor.bloomin8_battery`: Battery percentage reported by the frame on each `/eink_pull`.
 - `sensor.bloomin8_bridge_status`: Last upload status (`idle`, `ok`, `server_error_*`, `frame_error_*`, `error: *`) with `last_pull`, `next_cron_time`, and `interval_minutes` attributes.
-- Service `bloomin8_esp32_photoframe_server_bridge.push_now`: Immediately fetch a dithered image and push it to the frame (requires the frame to be awake).
+- Service `bloomin8_esp32_photoframe_server_bridge.push_now`: Fetch a dithered image and push it to the frame (auto-wakes via BLE if `bt_mac` is configured).
+- Service `bloomin8_esp32_photoframe_server_bridge.wake`: Wake the frame via BLE and wait until its HTTP API is reachable.
 
 ## Development & Tests
 

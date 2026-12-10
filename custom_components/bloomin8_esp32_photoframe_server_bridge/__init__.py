@@ -18,6 +18,7 @@ from homeassistant.helpers.discovery import async_load_platform
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 
+from .ble_wake import async_ble_wake
 from .converter import EL285TW2_HEIGHT, EL285TW2_WIDTH, png_to_el285tw2
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,6 +35,11 @@ CONF_WIDTH = "width"
 CONF_HEIGHT = "height"
 CONF_ORIENTATION = "orientation"
 CONF_PUSH_BEFORE_RESPONSE = "push_before_response"
+CONF_BT_MAC = "bt_mac"
+CONF_WAKE_TIMEOUT = "wake_timeout"
+
+DEFAULT_WAKE_TIMEOUT = 45
+WAKE_POLL_INTERVAL_SECONDS = 2.0
 
 CONFIG_SCHEMA = vol.Schema(
     {
@@ -52,6 +58,10 @@ CONFIG_SCHEMA = vol.Schema(
                     ["portrait", "landscape"]
                 ),
                 vol.Optional(CONF_PUSH_BEFORE_RESPONSE, default=False): cv.boolean,
+                vol.Optional(CONF_BT_MAC): cv.string,
+                vol.Optional(CONF_WAKE_TIMEOUT, default=DEFAULT_WAKE_TIMEOUT): vol.All(
+                    vol.Coerce(int), vol.Range(min=5, max=180)
+                ),
             }
         )
     },
@@ -73,6 +83,9 @@ class Bloomin8BridgeCoordinator:
         self.height: int = conf[CONF_HEIGHT]
         self.orientation: str = conf[CONF_ORIENTATION]
         self.push_before_response: bool = conf[CONF_PUSH_BEFORE_RESPONSE]
+        self.bt_mac: str | None = conf.get(CONF_BT_MAC)
+        self.wake_timeout: int = conf.get(CONF_WAKE_TIMEOUT, DEFAULT_WAKE_TIMEOUT)
+        self.wake_poll_interval: float = WAKE_POLL_INTERVAL_SECONDS
 
         self.battery: int | None = None
         self.last_pull: str | None = None
@@ -88,7 +101,54 @@ class Bloomin8BridgeCoordinator:
         self.next_cron_time = iso
         return iso
 
-    async def async_fetch_and_push(self, filename: str = "photoframe.bin") -> bool:
+    async def async_probe_device_info(self, session: aiohttp.ClientSession | None = None) -> bool:
+        """Return True if the frame's HTTP API is reachable, updating battery if present."""
+        sess = session or async_get_clientsession(self.hass)
+        url = f"http://{self.frame_ip}/deviceInfo"
+        try:
+            async with sess.get(url, timeout=aiohttp.ClientTimeout(total=3)) as resp:
+                if resp.status != 200:
+                    return False
+                try:
+                    data = await resp.json(content_type=None)
+                except Exception:  # noqa: BLE001
+                    data = None
+                if isinstance(data, dict) and isinstance(data.get("battery"), int):
+                    self.battery = data["battery"]
+                    async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+                return True
+        except Exception:  # noqa: BLE001
+            return False
+
+    async def async_ensure_awake(self, session: aiohttp.ClientSession | None = None) -> bool:
+        """Ensure the frame is reachable over Wi-Fi, waking it via BLE if configured."""
+        sess = session or async_get_clientsession(self.hass)
+        if await self.async_probe_device_info(sess):
+            return True
+        if not self.bt_mac:
+            return False
+
+        if not await async_ble_wake(self.hass, self.bt_mac):
+            return False
+
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + self.wake_timeout
+        while loop.time() < deadline:
+            await asyncio.sleep(self.wake_poll_interval)
+            if await self.async_probe_device_info(sess):
+                _LOGGER.info("Bloomin8 frame %s is awake and reachable", self.frame_ip)
+                return True
+
+        _LOGGER.error(
+            "Timed out after %ds waiting for Bloomin8 (%s) to come online after BLE wake",
+            self.wake_timeout,
+            self.frame_ip,
+        )
+        return False
+
+    async def async_fetch_and_push(
+        self, filename: str = "photoframe.bin", *, auto_wake: bool = True
+    ) -> bool:
         """Fetch dithered PNG from esp32-photoframe-server, pack 4-bit, and POST to frame."""
         if self._push_lock.locked():
             _LOGGER.warning("Bloomin8 push already in progress, skipping duplicate")
@@ -127,6 +187,12 @@ class Bloomin8BridgeCoordinator:
                 raw_bytes = await self.hass.async_add_executor_job(
                     png_to_el285tw2, png_bytes, self.width, self.height
                 )
+
+                if auto_wake and self.bt_mac:
+                    if not await self.async_ensure_awake(session):
+                        self.last_upload_status = "wake_failed"
+                        async_dispatcher_send(self.hass, SIGNAL_UPDATE)
+                        return False
 
                 upload_url = f"http://{self.frame_ip}/image/dataUpload"
                 form = aiohttp.FormData()
@@ -206,9 +272,9 @@ class Bloomin8PullView(HomeAssistantView):
         async_dispatcher_send(self._coord.hass, SIGNAL_UPDATE)
 
         if self._coord.push_before_response:
-            await self._coord.async_fetch_and_push()
+            await self._coord.async_fetch_and_push(auto_wake=False)
         else:
-            self._coord.hass.async_create_task(self._coord.async_fetch_and_push())
+            self._coord.hass.async_create_task(self._coord.async_fetch_and_push(auto_wake=False))
 
         return web.json_response(
             {
@@ -249,9 +315,13 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
     hass.http.register_view(Bloomin8SignalView(coord))
 
     async def handle_push_now(call: ServiceCall) -> None:
-        await coord.async_fetch_and_push()
+        await coord.async_fetch_and_push(auto_wake=True)
+
+    async def handle_wake(call: ServiceCall) -> None:
+        await coord.async_ensure_awake()
 
     hass.services.async_register(DOMAIN, "push_now", handle_push_now)
+    hass.services.async_register(DOMAIN, "wake", handle_wake)
 
     hass.async_create_task(async_load_platform(hass, "sensor", DOMAIN, {}, config))
     return True

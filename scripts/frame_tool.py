@@ -63,6 +63,17 @@ def cmd_set_pull(args: argparse.Namespace) -> None:
     r.raise_for_status()
 
 
+def cmd_disable_pull(args: argparse.Namespace) -> None:
+    payload = {"upstream_on": False}
+    r = requests.put(
+        f"http://{args.frame_ip}/upstream/pull_settings",
+        json=payload,
+        timeout=10,
+    )
+    print(f"PUT /upstream/pull_settings (upstream_on=False) -> HTTP {r.status_code}: {r.text}")
+    r.raise_for_status()
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description='Bloomin8 28.5" frame CLI helper')
     parser.add_argument("--frame-ip", required=True, help="Bloomin8 frame IP address")
@@ -85,6 +96,8 @@ def main() -> None:
     p_pull.add_argument("--access-token", required=True)
     p_pull.add_argument("--delay-minutes", type=int, default=3)
 
+    sub.add_parser("disable-pull", help="Disable Schedule Pull (upstream_on=false) on the frame")
+
     args = parser.parse_args()
     if args.cmd == "info":
         cmd_info(args)
@@ -92,6 +105,8 @@ def main() -> None:
         cmd_push(args)
     elif args.cmd == "set-pull":
         cmd_set_pull(args)
+    elif args.cmd == "disable-pull":
+        cmd_disable_pull(args)
 
 
 if __name__ == "__main__":
