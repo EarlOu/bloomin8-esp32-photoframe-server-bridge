@@ -1,7 +1,22 @@
-"""Pure image conversion from Spectra 6 dithered PNG to Bloomin8 EL285TW2 4-bit raw format."""
+"""Pure image conversion from esp32-photoframe-server output to Bloomin8 EL285TW2 4-bit raw.
+
+The server answers ``GET /image`` in one of two formats, both already dithered
+to the Spectra 6 palette at the panel's native size:
+
+* **epdgz** (what the ESP32 frames consume): gzip of 4-bit palette indices, two
+  pixels per byte (high nibble = left pixel), each row padded to a whole byte.
+  Indices: ``0`` Black, ``1`` White, ``2`` Yellow, ``3`` Red, ``5`` Blue,
+  ``6`` Green. Served to a frame reporting firmware newer than 2.6.1.
+* **PNG** in pure palette RGB, served otherwise.
+
+The EL285TW2 raw upload is the same 4-bit packing with every nibble one higher
+(``0x1`` Black ... ``0x7`` Green), so an epdgz converts with a byte lookup; a
+PNG has to be decoded and quantized first.
+"""
 
 from __future__ import annotations
 
+import gzip
 from io import BytesIO
 
 from PIL import Image
@@ -43,6 +58,54 @@ _SPECTRA6_PALETTE_FLAT: list[int] = [
 ] + [0, 0, 0] * (256 - 6)
 
 _INDEX_TO_NIBBLE = bytes([0x1, 0x2, 0x3, 0x4, 0x6, 0x7] + [0x1] * (256 - 6))
+
+GZIP_MAGIC = b"\x1f\x8b"
+
+# epdgz palette index -> EL285TW2 nibble: one higher for every Spectra 6 colour.
+# Index 4 is unassigned and 7..15 are gray levels of other panels; like the
+# PNG path's quantizer fallback above, anything unexpected becomes black.
+_EPDGZ_INDEX_TO_NIBBLE = [0x1, 0x2, 0x3, 0x4, 0x1, 0x6, 0x7] + [0x1] * 9
+_EPDGZ_BYTE_TO_EL285TW2 = bytes(
+    (_EPDGZ_INDEX_TO_NIBBLE[b >> 4] << 4) | _EPDGZ_INDEX_TO_NIBBLE[b & 0x0F] for b in range(256)
+)
+
+
+def is_epdgz(data: bytes) -> bool:
+    """Return True when the bytes are gzip (the server's epdgz), not a PNG."""
+    return data[:2] == GZIP_MAGIC
+
+
+def epdgz_to_el285tw2(
+    epdgz_bytes: bytes, width: int = EL285TW2_WIDTH, height: int = EL285TW2_HEIGHT
+) -> bytes:
+    """Convert an esp32-photoframe-server epdgz to EL285TW2 4-bit packed raw bytes.
+
+    Both formats pack two pixels per byte with the left pixel in the high
+    nibble, so this only remaps the nibble values. The server renders at the
+    requested width x height in native layout, so no rotation is needed.
+    """
+    if width % 2 != 0:
+        raise ValueError(f"Width must be even for 4-bit packing, got {width}")
+    raw = gzip.decompress(epdgz_bytes)
+    expected_bytes = (width * height) // 2
+    if len(raw) != expected_bytes:
+        raise ValueError(
+            f"Expected {expected_bytes} bytes for {width}x{height} epdgz, got {len(raw)}"
+        )
+    return raw.translate(_EPDGZ_BYTE_TO_EL285TW2)
+
+
+def image_to_el285tw2(
+    data: bytes,
+    width: int = EL285TW2_WIDTH,
+    height: int = EL285TW2_HEIGHT,
+    *,
+    use_numpy: bool = True,
+) -> bytes:
+    """Convert whichever format the server answered with (epdgz or PNG)."""
+    if is_epdgz(data):
+        return epdgz_to_el285tw2(data, width, height)
+    return png_to_el285tw2(data, width, height, use_numpy=use_numpy)
 
 
 def pack_4bit_nibbles(mapped: bytes, width: int, height: int, *, use_numpy: bool = True) -> bytes:

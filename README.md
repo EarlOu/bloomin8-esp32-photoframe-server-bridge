@@ -6,7 +6,7 @@ Home Assistant custom component that bridges [`aitjcize/esp32-photoframe-server`
 
 1. The Bloomin8 frame wakes on schedule and calls `GET /api/bloomin8_esp32_photoframe_server_bridge/eink_pull`.
 2. The bridge responds immediately with `status: 204` + `next_cron_time` (so Schedule Pull does **not** draw a JPEG).
-3. The bridge fetches a pre-dithered `2160 × 3060` Spectra 6 PNG (including any overlays) from `esp32-photoframe-server`, packs it into the `EL285TW2` 4-bit raw format (`3,304,800` bytes), and `POST`s it to `http://<frame-ip>/image/dataUpload` (**single draw per wake**).
+3. The bridge fetches the pre-dithered `2160 × 3060` Spectra 6 picture (including any overlays) from `esp32-photoframe-server` in its `epdgz` format (gzipped 4-bit palette indices, what the ESP32 frames themselves consume), remaps the nibbles to the `EL285TW2` colour codes (`3,304,800` bytes raw), and `POST`s it to `http://<frame-ip>/image/dataUpload` (**single draw per wake**). A server too old to send `epdgz` answers with a PNG, which is decoded and quantized instead.
 
 ## Installation
 
