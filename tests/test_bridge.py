@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 from datetime import datetime, timezone
 from io import BytesIO
@@ -14,6 +15,7 @@ from PIL import Image
 
 from custom_components.bloomin8_esp32_photoframe_server_bridge import (
     DOMAIN,
+    PHOTOFRAME_FIRMWARE_VERSION,
     Bloomin8BridgeCoordinator,
     Bloomin8PullView,
     Bloomin8SignalView,
@@ -24,6 +26,9 @@ from custom_components.bloomin8_esp32_photoframe_server_bridge.button import (
 )
 from custom_components.bloomin8_esp32_photoframe_server_bridge.button import (
     async_setup_platform as async_setup_button_platform,
+)
+from custom_components.bloomin8_esp32_photoframe_server_bridge.converter import (
+    image_to_el285tw2,
 )
 from custom_components.bloomin8_esp32_photoframe_server_bridge.sensor import (
     Bloomin8BatterySensor,
@@ -120,12 +125,41 @@ async def test_fetch_and_push_success() -> None:
     assert get_kwargs["headers"]["Authorization"] == "Bearer jwt-token"
     assert get_kwargs["headers"]["X-Display-Width"] == "4"
     assert get_kwargs["headers"]["X-Display-Height"] == "2"
-    assert "X-Firmware-Version" not in get_kwargs["headers"]
+    # Newer than 2.6.1, so the server answers with epdgz rather than PNG
+    assert get_kwargs["headers"]["X-Firmware-Version"] == PHOTOFRAME_FIRMWARE_VERSION
+    assert tuple(int(p) for p in PHOTOFRAME_FIRMWARE_VERSION.split(".")) > (2, 6, 1)
+    hass.async_add_executor_job.assert_awaited_once_with(image_to_el285tw2, _sample_png(4, 2), 4, 2)
 
     session.post.assert_called_once()
     post_args, post_kwargs = session.post.call_args
     assert post_args[0] == "http://192.0.2.10/image/dataUpload"
     assert post_kwargs["params"] == {"filename": "test.bin"}
+
+
+@pytest.mark.asyncio
+async def test_fetch_and_push_takes_epdgz_from_the_server() -> None:
+    """An epdgz body (what the server sends for the reported firmware) is pushed as remapped raw."""
+    hass = _make_hass()
+    coord = Bloomin8BridgeCoordinator(hass, _make_conf())
+    # 4x2 of White, Red, Blue, Green on both rows -> EL285TW2 0x24 0x67 per row
+    epdgz = gzip.compress(bytes([0x13, 0x56] * 2))
+
+    session = MagicMock()
+    session.get = MagicMock(return_value=_FakeResponse(200, epdgz))
+    session.post = MagicMock(return_value=_FakeResponse(200, "OK"))
+
+    with patch(
+        "custom_components.bloomin8_esp32_photoframe_server_bridge.async_get_clientsession",
+        return_value=session,
+    ):
+        ok = await coord.async_fetch_and_push("test.bin")
+
+    assert ok is True
+    assert coord.last_upload_status == "ok"
+    hass.async_add_executor_job.assert_awaited_once_with(image_to_el285tw2, epdgz, 4, 2)
+    _, post_kwargs = session.post.call_args
+    field = post_kwargs["data"]._fields[0]
+    assert field[-1] == bytes([0x24, 0x67] * 2)
 
 
 @pytest.mark.asyncio

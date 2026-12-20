@@ -13,7 +13,11 @@ import requests
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "custom_components" / "bloomin8_esp32_photoframe_server_bridge"))
 
-from converter import EL285TW2_HEIGHT, EL285TW2_WIDTH, png_to_el285tw2  # noqa: E402
+from converter import EL285TW2_HEIGHT, EL285TW2_WIDTH, image_to_el285tw2  # noqa: E402
+
+# Same as the integration: a frame reporting firmware newer than 2.6.1 gets the
+# server's epdgz (4-bit palette indices) instead of a PNG
+PHOTOFRAME_FIRMWARE_VERSION = "2.25.0"
 
 
 def cmd_info(args: argparse.Namespace) -> None:
@@ -29,10 +33,11 @@ def cmd_push(args: argparse.Namespace) -> None:
         "X-Display-Width": str(EL285TW2_WIDTH),
         "X-Display-Height": str(EL285TW2_HEIGHT),
         "X-Display-Orientation": args.orientation,
+        "X-Firmware-Version": PHOTOFRAME_FIRMWARE_VERSION,
     }
     r = requests.get(url, headers=headers, timeout=120)
     r.raise_for_status()
-    raw = png_to_el285tw2(r.content)
+    raw = image_to_el285tw2(r.content)
     up = requests.post(
         f"http://{args.frame_ip}/image/dataUpload",
         params={"filename": args.filename},

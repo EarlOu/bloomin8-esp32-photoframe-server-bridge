@@ -19,7 +19,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.typing import ConfigType
 
 from .ble_wake import async_ble_wake
-from .converter import EL285TW2_HEIGHT, EL285TW2_WIDTH, png_to_el285tw2
+from .converter import EL285TW2_HEIGHT, EL285TW2_WIDTH, image_to_el285tw2, is_epdgz
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,6 +39,15 @@ CONF_BT_MAC = "bt_mac"
 CONF_WAKE_TIMEOUT = "wake_timeout"
 
 DEFAULT_WAKE_TIMEOUT = 45
+
+# Firmware version reported to esp32-photoframe-server with each /image fetch.
+# The server answers a frame reporting firmware newer than 2.6.1 with its epdgz
+# format (gzipped 4-bit Spectra 6 palette indices, the ESP32 frames' native
+# format) and older or unknown firmware with a PNG. epdgz is a fraction of the
+# PNG's size and converts to the EL285TW2 raw upload with a byte lookup instead
+# of a decode and quantize, so this reports the firmware release whose /image
+# protocol the bridge follows. The server also shows it as the device firmware.
+PHOTOFRAME_FIRMWARE_VERSION = "2.25.0"
 WAKE_POLL_INTERVAL_SECONDS = 2.0
 
 CONFIG_SCHEMA = vol.Schema(
@@ -70,7 +79,7 @@ CONFIG_SCHEMA = vol.Schema(
 
 
 class Bloomin8BridgeCoordinator:
-    """Handles fetching dithered PNGs from esp32-photoframe-server and pushing to Bloomin8."""
+    """Handles fetching dithered images from esp32-photoframe-server and pushing to Bloomin8."""
 
     def __init__(self, hass: HomeAssistant, conf: dict[str, Any]) -> None:
         self.hass = hass
@@ -149,7 +158,7 @@ class Bloomin8BridgeCoordinator:
     async def async_fetch_and_push(
         self, filename: str = "photoframe.bin", *, auto_wake: bool = True
     ) -> bool:
-        """Fetch dithered PNG from esp32-photoframe-server, pack 4-bit, and POST to frame."""
+        """Fetch the dithered image from esp32-photoframe-server, pack 4-bit, and POST to frame."""
         if self._push_lock.locked():
             _LOGGER.warning("Bloomin8 push already in progress, skipping duplicate")
             return False
@@ -162,9 +171,10 @@ class Bloomin8BridgeCoordinator:
                 "X-Display-Width": str(self.width),
                 "X-Display-Height": str(self.height),
                 "X-Display-Orientation": self.orientation,
+                "X-Firmware-Version": PHOTOFRAME_FIRMWARE_VERSION,
             }
             try:
-                _LOGGER.info("Fetching dithered PNG from %s", img_url)
+                _LOGGER.info("Fetching dithered image from %s", img_url)
                 async with session.get(
                     img_url, headers=headers, timeout=aiohttp.ClientTimeout(total=120)
                 ) as resp:
@@ -178,14 +188,15 @@ class Bloomin8BridgeCoordinator:
                         self.last_upload_status = f"server_error_{resp.status}"
                         async_dispatcher_send(self.hass, SIGNAL_UPDATE)
                         return False
-                    png_bytes = await resp.read()
+                    image_bytes = await resp.read()
 
                 _LOGGER.info(
-                    "Fetched %d-byte PNG; packing to EL285TW2 4-bit format",
-                    len(png_bytes),
+                    "Fetched %d-byte %s; packing to EL285TW2 4-bit format",
+                    len(image_bytes),
+                    "epdgz" if is_epdgz(image_bytes) else "PNG",
                 )
                 raw_bytes = await self.hass.async_add_executor_job(
-                    png_to_el285tw2, png_bytes, self.width, self.height
+                    image_to_el285tw2, image_bytes, self.width, self.height
                 )
 
                 if auto_wake and self.bt_mac:

@@ -4,15 +4,15 @@ This document summarizes the architecture of **Bloomin8 ESP32 PhotoFrame Server 
 
 ## Overview
 
-The integration connects [`aitjcize/esp32-photoframe-server`](https://github.com/aitjcize/esp32-photoframe-server) (which outputs Spectra 6 dithered PNGs) to a **Bloomin8 28.5" (`EL285TW2`)** e-ink frame via Home Assistant.
+The integration connects [`aitjcize/esp32-photoframe-server`](https://github.com/aitjcize/esp32-photoframe-server) (which outputs Spectra 6 dithered pictures as `epdgz`, or PNG for old frames) to a **Bloomin8 28.5" (`EL285TW2`)** e-ink frame via Home Assistant.
 
 Two operating modes are supported:
 
 1. **BLE Auto-Wake + HA Push Mode (Recommended for coexisting with native Bloomin8 App schedules)**
    - The frame's `/upstream/pull_settings` remains bound to Bloomin8's own cloud/app schedule (e.g. for the native Weather Widget in the morning).
    - Home Assistant automations (or `button.bloomin8_next_image` / `push_now` service) trigger image updates on demand:
-     1. Fetch pre-dithered `2160 × 3060` PNG from `esp32-photoframe-server` (`/image`).
-     2. Quantize & pack pixels into `EL285TW2` 4-bit raw format (`3,304,800` bytes; 2 pixels/byte).
+     1. Fetch the pre-dithered `2160 × 3060` picture from `esp32-photoframe-server` (`/image`), reporting a firmware version newer than 2.6.1 so the server answers with `epdgz`: gzipped 4-bit palette indices (0 Black, 1 White, 2 Yellow, 3 Red, 5 Blue, 6 Green), 2 pixels/byte, high nibble left.
+     2. Remap each nibble to its `EL285TW2` colour code (one higher: `0x1` Black ... `0x7` Green) with a byte lookup: `3,304,800` bytes raw, no decode or quantize. A PNG from an older server is decoded, quantized and packed instead.
      3. Probe `http://<frame-ip>/deviceInfo`; if the frame is asleep and `bt_mac` is configured, wake it via Home Assistant Bluetooth (`bleak_retry_connector`) by writing the wake pulse `0x01` → 1ms → `0x00` (`response=False`) to GATT characteristic `0000f001-0000-1000-8000-00805f9b34fb`.
      4. Poll `/deviceInfo` until Wi-Fi is online (updating `sensor.bloomin8_battery`).
      5. `POST` the packed 4-bit raw payload to `http://<frame-ip>/image/dataUpload` (**single e-ink refresh per wake**).
@@ -34,9 +34,9 @@ sequenceDiagram
     participant Frame as Bloomin8 EL285TW2
 
     HA->>Bridge: push_now / button.bloomin8_next_image
-    Bridge->>Server: GET /image (2160x3060 portrait)
-    Server-->>Bridge: Spectra 6 dithered PNG
-    Bridge->>Bridge: png_to_el285tw2() -> 3,304,800 bytes
+    Bridge->>Server: GET /image (2160x3060 portrait, X-Firmware-Version)
+    Server-->>Bridge: Spectra 6 dithered epdgz (or PNG from an old server)
+    Bridge->>Bridge: image_to_el285tw2() -> 3,304,800 bytes
     Bridge->>Frame: GET /deviceInfo (probe)
     alt Frame is asleep
         Bridge->>BT: Connect bt_mac & write 0x01, 1ms, 0x00 to 0xF001
@@ -55,7 +55,7 @@ sequenceDiagram
 - `custom_components/bloomin8_esp32_photoframe_server_bridge/`
   - `__init__.py` — Config schema, `Bloomin8BridgeCoordinator`, HTTP views (`/eink_pull`, `/eink_signal`), services (`push_now`, `wake`), platform loading.
   - `ble_wake.py` — BLE wake pulse helper via HA Bluetooth + `bleak_retry_connector`.
-  - `converter.py` — Pure Spectra 6 PNG → `EL285TW2` 4-bit raw converter (NumPy fast path + pure Python fallback; maps Black/White/Yellow/Red/Blue/Green to nibbles `0x1, 0x2, 0x3, 0x4, 0x6, 0x7`).
+  - `converter.py` — Pure `epdgz` / Spectra 6 PNG → `EL285TW2` 4-bit raw converter. `epdgz` is a nibble remap (indices `0, 1, 2, 3, 5, 6` → `0x1, 0x2, 0x3, 0x4, 0x6, 0x7`); PNG is decoded and quantized (NumPy fast path + pure Python fallback).
   - `button.py` — `Bloomin8NextImageButton` (`button.bloomin8_next_image`).
   - `sensor.py` — `Bloomin8BatterySensor` (`sensor.bloomin8_battery`) and `Bloomin8StatusSensor` (`sensor.bloomin8_bridge_status`).
   - `manifest.json`, `services.yaml` — Integration metadata and service schemas.
